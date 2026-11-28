@@ -31,15 +31,31 @@ app.use(
   })
 );
 
-// CORS configuration
-const allowedOrigin = process.env.FRONTEND_URL || 'http://localhost:5173';
-app.use(
-  cors({
-    origin: allowedOrigin,
-    methods: ['GET', 'POST', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
-  })
-);
+// CORS configuration (supports comma-separated FRONTEND_URL, strips trailing slashes, or allows all if unset/'*')
+const rawOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    // Allow non-browser requests (curl, health checks) or when FRONTEND_URL is unset or '*'
+    if (!origin || rawOrigins.length === 0 || rawOrigins.includes('*')) {
+      return callback(null, true);
+    }
+    const normalized = origin.replace(/\/+$/, '');
+    if (rawOrigins.includes(normalized) || normalized === 'http://localhost:5173') {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS blocked for origin: ${origin}`));
+  },
+  methods: ['GET', 'POST', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  optionsSuccessStatus: 204,
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 // Body parser with strict size limits
 app.use(express.json({ limit: '1mb' }));
@@ -89,7 +105,7 @@ const cleanupTimer = startCleanupScheduler(TEMP_DIR, CLEANUP_INTERVAL_MINUTES);
 // Start HTTP server
 const server = app.listen(PORT, async () => {
   console.log(`VidSaver Backend running on http://localhost:${PORT}`);
-  console.log(`Allowed CORS origin: ${allowedOrigin}`);
+  console.log(`Allowed CORS origins: ${rawOrigins.length ? rawOrigins.join(', ') : '* (all)'}`);
   console.log(`Temp directory: ${TEMP_DIR}`);
 
   const deps = await checkDependencies();
