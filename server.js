@@ -44,7 +44,12 @@ const corsOptions = {
       return callback(null, true);
     }
     const normalized = origin.replace(/\/+$/, '');
-    if (rawOrigins.includes(normalized) || normalized === 'http://localhost:5173') {
+    const defaultAllowed = [
+      'http://localhost:5173',
+      'https://vidsaver.syncus.cc',
+      'https://www.vidsaver.syncus.cc',
+    ];
+    if (rawOrigins.includes(normalized) || defaultAllowed.includes(normalized)) {
       return callback(null, true);
     }
     return callback(new Error(`CORS blocked for origin: ${origin}`));
