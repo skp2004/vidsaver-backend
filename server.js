@@ -48,6 +48,16 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 // Global API rate limiter
 app.use('/api', apiRateLimiter);
 
+// Root status endpoint (HTTP 200)
+app.get('/', (req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    service: 'VidSaver Backend API',
+    health: '/api/health',
+    timestamp: new Date().toISOString(),
+  });
+});
+
 // Mount API routes
 app.use('/api', apiRoutes);
 
