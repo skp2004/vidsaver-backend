@@ -319,10 +319,18 @@ function parseProgressLine(line) {
   return null;
 }
 
+function formatSectionTime(totalSeconds) {
+  const secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 /**
  * Start a yt-dlp download process and report progress via `onProgress`.
  */
-function downloadMedia({ url, type, quality, format, outputTemplate, onProgress, onComplete, onError }) {
+function downloadMedia({ url, type, quality, format, startTime, endTime, outputTemplate, onProgress, onComplete, onError }) {
   const maxFileSizeMb = parseInt(process.env.MAX_FILE_SIZE_MB, 10) || 500;
   const args = [
     '--newline',
@@ -340,6 +348,19 @@ function downloadMedia({ url, type, quality, format, outputTemplate, onProgress,
 
   if (FFMPEG_BIN) {
     args.push('--ffmpeg-location', FFMPEG_BIN);
+  }
+
+  if (
+    Number.isFinite(startTime) &&
+    Number.isFinite(endTime) &&
+    startTime >= 0 &&
+    endTime > startTime
+  ) {
+    args.push(
+      '--download-sections',
+      `*${formatSectionTime(startTime)}-${formatSectionTime(endTime)}`,
+      '--force-keyframes-at-cuts'
+    );
   }
 
   if (type === 'audio') {

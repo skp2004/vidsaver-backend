@@ -132,6 +132,8 @@ router.post(
     body('type').optional().isIn(['video', 'audio']).withMessage('Type must be video or audio.'),
     body('format').optional().isIn(['mp4', 'webm', 'mp3', 'm4a', 'wav']).withMessage('Unsupported format.'),
     body('quality').optional().isString().isLength({ max: 20 }),
+    body('startTime').optional({ nullable: true }).isFloat({ min: 0 }).withMessage('Invalid start time.'),
+    body('endTime').optional({ nullable: true }).isFloat({ min: 0 }).withMessage('Invalid end time.'),
   ],
   handleValidationErrors,
   (req, res) => {
@@ -142,7 +144,25 @@ router.post(
       });
     }
 
-    const { url, type = 'video', quality = '1080p', format = 'mp4', title = 'media' } = req.body;
+    const {
+      url,
+      type = 'video',
+      quality = '1080p',
+      format = 'mp4',
+      title = 'media',
+      startTime = null,
+      endTime = null,
+    } = req.body;
+
+    const parsedStart = startTime !== null && startTime !== undefined ? Number(startTime) : null;
+    const parsedEnd = endTime !== null && endTime !== undefined ? Number(endTime) : null;
+
+    if (parsedStart !== null && parsedEnd !== null && parsedEnd <= parsedStart) {
+      return res.status(400).json({
+        error: 'End time must be greater than start time.',
+        code: 'VALIDATION_ERROR',
+      });
+    }
     const downloadId = uuidv4();
     const tempDir = getTempDir();
 
@@ -175,6 +195,8 @@ router.post(
       type,
       quality,
       format,
+      startTime: parsedStart,
+      endTime: parsedEnd,
       outputTemplate,
       onProgress: (data) => {
         const current = downloads.get(downloadId);
