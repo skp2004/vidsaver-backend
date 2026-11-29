@@ -5,6 +5,35 @@ const fs = require('fs');
 const YTDLP_BIN = process.env.YTDLP_PATH || 'yt-dlp';
 const FFMPEG_BIN = process.env.FFMPEG_PATH || '';
 
+function resolveCookiesPath() {
+  if (process.env.YTDLP_COOKIES_FILE && fs.existsSync(process.env.YTDLP_COOKIES_FILE)) {
+    return process.env.YTDLP_COOKIES_FILE;
+  }
+  if (process.env.YTDLP_COOKIES) {
+    const cookiesPath = path.join(path.resolve(process.env.TEMP_DIR || path.join(__dirname, '..', 'temp')), 'ytdlp-cookies.txt');
+    try {
+      fs.mkdirSync(path.dirname(cookiesPath), { recursive: true });
+      fs.writeFileSync(cookiesPath, process.env.YTDLP_COOKIES.replace(/\\n/g, '\n'), 'utf8');
+      return cookiesPath;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function getPlatformArgs(url) {
+  const extra = [];
+  const cookiesPath = resolveCookiesPath();
+  if (cookiesPath) {
+    extra.push('--cookies', cookiesPath);
+  }
+  if (/youtube\.com|youtu\.be/i.test(url)) {
+    extra.push('--extractor-args', 'youtube:player_client=android_vr,tv_embedded,web');
+  }
+  return extra;
+}
+
 /**
  * Custom Error class carrying an HTTP status code for clean API responses.
  */
@@ -68,6 +97,13 @@ function classifyYtDlpError(stderr = '') {
 
   if (lower.includes('unsupported url')) {
     return new MediaError('This URL is not supported. Please check the link and try again.', 400, 'UNSUPPORTED_URL');
+  }
+  if (lower.includes('not a bot') || lower.includes('confirm you’re not a bot') || lower.includes("confirm you're not a bot")) {
+    return new MediaError(
+      'YouTube temporarily blocked the server IP with a bot check. Please try again shortly or configure YTDLP_COOKIES on the server.',
+      403,
+      'BOT_CHECK'
+    );
   }
   if (lower.includes('private video') || lower.includes('sign in') || lower.includes('login') || lower.includes('cookies')) {
     return new MediaError('This media is private or requires authentication.', 403, 'AUTH_REQUIRED');
@@ -164,6 +200,7 @@ function getVideoInfo(url) {
       '15',
       '--retries',
       '2',
+      ...getPlatformArgs(url),
       url,
     ];
 
@@ -235,8 +272,11 @@ function getVideoInfo(url) {
           for (const target of targetHeights) {
             const matches = rawFormats.filter((f) => {
               const hasVideo = f.vcodec && f.vcodec !== 'none';
+              const w = f.width || 0;
               const h = f.height || 0;
-              return hasVideo && h >= target.min && h <= target.max;
+              // Use short edge so portrait videos (e.g. 720x1280 Reels/Shorts) map to 720p, 360x640 to 360p, etc.
+              const shortEdge = w && h ? Math.min(w, h) : h || w;
+              return hasVideo && shortEdge >= target.min && shortEdge <= target.max;
             });
 
             if (matches.length === 0) continue;
@@ -259,6 +299,27 @@ function getVideoInfo(url) {
               quality: target.label,
               height: preferred.height || target.max,
               ext,
+              filesize: size || null,
+              filesizeFormatted: formatFileSize(size),
+            });
+          }
+        }
+
+        // Fallback if a platform returns video streams without standard dimensions
+        if (videoFormats.length === 0) {
+          const fallbackVideos = rawFormats.filter(
+            (f) =>
+              (f.vcodec && f.vcodec !== 'none') ||
+              (f.ext === 'mp4' && f.acodec !== 'none')
+          );
+          if (fallbackVideos.length > 0) {
+            const best = fallbackVideos.sort((a, b) => (b.height || b.tbr || 0) - (a.height || a.tbr || 0))[0];
+            const size = best.filesize || best.filesize_approx || estimateSize(best.tbr, duration);
+            videoFormats.push({
+              formatId: best.format_id,
+              quality: '720p',
+              height: best.height || 720,
+              ext: 'mp4',
               filesize: size || null,
               filesizeFormatted: formatFileSize(size),
             });
@@ -384,13 +445,13 @@ function downloadMedia({ url, type, quality, format, startTime, endTime, outputT
 
     args.push(
       '-f',
-      `bestvideo[height<=${maxHeight}]+bestaudio/best[height<=${maxHeight}]/best`,
+      `bestvideo[height<=${maxHeight}]+bestaudio/bestvideo[width<=${maxHeight}]+bestaudio/best[height<=${maxHeight}]/best[width<=${maxHeight}]/best`,
       '--merge-output-format',
       videoExt
     );
   }
 
-  args.push(url);
+  args.push(...getPlatformArgs(url), url);
 
   const proc = spawn(YTDLP_BIN, args, { windowsHide: true });
   let stderr = '';
